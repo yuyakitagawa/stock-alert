@@ -14,6 +14,8 @@ tools/watch_drop_alert.py
 実行: python tools/watch_drop_alert.py [--date YYYY-MM-DD] [--dry-run]
 """
 import argparse
+import hashlib
+import hmac
 import logging
 import os
 import sys
@@ -47,6 +49,14 @@ def daily_moves(closes: dict[date, float], first: date, last: date) -> dict[date
     days = sorted(closes)
     return {d: (closes[d], closes[d] / closes[p] - 1)
             for p, d in zip(days, days[1:]) if first <= d <= last and closes[p]}
+
+
+def dedupe_key(day: date, codes: list[str]) -> str:
+    """該当銘柄の組で決まるキー（一覧の並び順に依存しない）。キーは公開ログに出るうえ、
+    ただのハッシュは全銘柄の総当たりで戻せるので、非公開の LINE_USER_ID を鍵にする。"""
+    secret = os.getenv("LINE_USER_ID", "").encode()
+    digest = hmac.new(secret, ",".join(sorted(codes)).encode(), hashlib.sha256).hexdigest()
+    return f"watch_drop_{day}_{digest[:12]}"
 
 
 def build_message(day: date, hits: list[tuple[str, str, float, float]], nk_ret: "float | None") -> str:
@@ -97,7 +107,7 @@ def main() -> int:
         nk = {}
     hits: dict[date, list] = {}
     failed = []
-    for n, (code, name) in enumerate(stocks, 1):
+    for code, name in stocks:
         try:
             moves = daily_moves(fetch_closes(f"{code}.T", first, last), first, last)
         except RuntimeError:
@@ -105,16 +115,16 @@ def main() -> int:
             continue
         for d, (close, ret) in moves.items():
             if ret <= DROP:
-                hits.setdefault(d, []).append((n, (code, name, close, ret)))
+                hits.setdefault(d, []).append((code, name, close, ret))
     print(f"[watch_drop] {first}〜{last} 対象{len(stocks)}銘柄 / -5%以下 {sum(map(len, hits.values()))}件 / 取得失敗{len(failed)}")
 
     for d in sorted(hits):
-        body = build_message(d, [h for _, h in hits[d]], nk[d][1] if d in nk else None)
+        body = build_message(d, hits[d], nk[d][1] if d in nk else None)
         if args.dry_run:
             print(body)
         else:
-            # 番号は一覧の並び順。後の便で該当が増えたらキーが変わり、その日の分を送り直す
-            notify.once(f"watch_drop_{d}_{'-'.join(str(n) for n, _ in hits[d])}", body)
+            # 後の便で該当が増えたらキーが変わり、その日の分を送り直す
+            notify.once(dedupe_key(d, [h[0] for h in hits[d]]), body)
     if failed:
         if not args.dry_run:
             notify.warn("指定銘柄の下落通知", "株価を取得できず判定できませんでした",

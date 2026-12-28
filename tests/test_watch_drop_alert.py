@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from tools import watch_drop_alert as w  # noqa: E402
 
 D1, D2, D3 = date(2026, 3, 27), date(2026, 3, 30), date(2026, 3, 31)
-ENV = {"WATCH_DROP_STOCKS": "1234:テスト商事,567A:サンプル"}
+ENV = {"WATCH_DROP_STOCKS": "1234:テスト商事,567A:サンプル", "LINE_USER_ID": "Utest"}
 
 
 def run(prices, argv=("--date", "2026-03-31")):
@@ -46,7 +46,7 @@ def test_threshold_boundary():
     rc, _, once, _ = run({"^N225": {D2: 100, D3: 98.4}, "1234.T": {D2: 100, D3: 95.0}, "567A.T": {D2: 1000, D3: 951}})
     assert rc == 0 and len(once) == 1
     key, body = once[0].args
-    assert key == "watch_drop_2026-03-31_1"
+    assert key.startswith("watch_drop_2026-03-31_")
     assert "テスト商事 1234  -5.0%" in body and "日経平均 -1.6%" in body and "サンプル" not in body
 
 
@@ -70,7 +70,15 @@ def test_public_log_and_key_have_no_stock():
 def test_catches_up_previous_session():
     with mock.patch("web.dip_buy_alert.session_date", return_value=D3):
         _, _, once, _ = run({"^N225": {D1: 100, D2: 99}, "1234.T": {D1: 100, D2: 90}, "567A.T": {D1: 1, D2: 1}}, argv=())
-    assert [c.args[0] for c in once] == ["watch_drop_2026-03-30_1"]
+    assert len(once) == 1 and once[0].args[0].startswith("watch_drop_2026-03-30_")
+
+
+def test_key_ignores_list_order_but_not_hit_set():
+    prices = {"1234.T": {D2: 100, D3: 90}, "567A.T": {D2: 100, D3: 90}}
+    key = run(prices)[2][0].args[0]
+    with mock.patch.dict(ENV, {"WATCH_DROP_STOCKS": "567A:サンプル,1234:テスト商事"}):
+        assert run(prices)[2][0].args[0] == key
+    assert run({**prices, "567A.T": {D2: 100, D3: 100}})[2][0].args[0] != key
 
 
 if __name__ == "__main__":
