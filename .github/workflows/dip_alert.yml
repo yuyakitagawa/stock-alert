@@ -63,6 +63,13 @@ jobs:
       - name: Install dependencies
         run: pip install requests pandas numpy python-dotenv yfinance
 
+      # オーナー指定銘柄の-5%通知。銘柄は公開しないので Secret に置く。株価の一括更新を待たず先に送る
+      - name: 指定銘柄が1日で-5%以下ならLINEへ送る
+        continue-on-error: true
+        env:
+          WATCH_DROP_STOCKS: ${{ secrets.WATCH_DROP_STOCKS }}
+        run: python tools/watch_drop_alert.py ${DIP_DATE:+--date "$DIP_DATE"}
+
       # daily_alert.yml と共有する全銘柄終値のミラー（lib/price_store.py）。無いと全件をRESTで引き直す（約85MBのegress）
       - name: Restore price store cache
         uses: actions/cache/restore@v4
